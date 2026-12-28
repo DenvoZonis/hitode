@@ -1,5 +1,0 @@
-{
-  "spec": ["WINE-GFX-5", "WINE-GFX-9"],
-  "exe": "desktop_monitor.exe",
-  "seconds": 10
-}

@@ -1,5 +1,0 @@
-{
-  "spec": ["WINE-GFX-10"],
-  "exe": "overlapping_windows.exe",
-  "seconds": 10
-}

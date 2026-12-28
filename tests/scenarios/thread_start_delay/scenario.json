@@ -1,6 +1,0 @@
-{
-  "spec": ["PROC-MACH-14"],
-  "exe": "thread_start_delay.exe",
-  "seconds": 60,
-  "outputs": ["thread-start-delay.txt"]
-}

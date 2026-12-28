@@ -1,195 +1,47 @@
-<p align="center">
-  <img src="apps/adv-launcher/src-tauri/icons/128x128.png" width="96" height="96" alt="Hitode">
-</p>
+下面把两个分支的方案（**方案 A：`feat/evr`** vs **方案 B：`feat/evr-v2`**）的核心特点、区别和关键细节整理成对比表与说明，方便后续决策参考。
 
-<h1 align="center">Hitode</h1>
+---
 
-<p align="center">
-  Run the original Windows releases of visual novels on Mac, iPhone, iPad and Android.<br>
-  English · <a href="README.zh-CN.md">简体中文</a>
-</p>
+### 一、核心对比总览
 
-<p align="center">
-  <a href="https://t.me/hitode_project"><img src="https://img.shields.io/badge/Telegram-Channel-26A5E4?logo=telegram&amp;logoColor=white" alt="Telegram channel"></a>
-  <img src="https://img.shields.io/badge/QQ_Group-1131842713-12B7F5" alt="QQ group: 1131842713">
-</p>
-
-> [!IMPORTANT]
-> Hitode is under active development. Compatibility still varies by engine and game: you may run into crashes, missing features or breaking changes.
-
-How many steps does it take to put an elephant in a fridge? Open the door, put it in, close the door. Hitode wants playing a visual novel on a Mac or a mobile device to take three steps as well: pick the game folder, press Start, play.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/requirements-dark.svg">
-  <img src="docs/images/requirements-light.svg" width="760" alt="System requirements from a game box, corrected by hand: Windows 98/Me/2000/XP becomes macOS, iOS and Android; Pentium III becomes ARM64; DirectX 9.0c becomes Metal and Vulkan; installing from the CD-ROM becomes picking a folder and pressing Start.">
-</picture>
-
-## Features
-
-**One high-performance, power-efficient runtime for ARM platforms**
-- macOS (Apple silicon), iOS / iPadOS and Android share one runtime. Its custom x86 → ARM64 JIT compiles straight to ARM64 machine code, promotes hot loops through an SSA IR optimizer, and runs in a single process without cross-core TSO barriers—so one optimization helps all three platforms.
-- Native Metal on Apple platforms and Vulkan on Android, with damage-based drawing, damage-limited GPU upscaling and frame reuse to keep power draw and heat low.
-
-**Compatible with the original games**
-- The original exe, DLLs and translation patches run directly. No port is needed, and no particular engine is assumed.
-- Hitode does not rebuild all of Windows. It implements the system features visual novels actually use, faithful to how Windows defines them. Fixes go into that shared behavior, so every game adapted helps the next game that needs the same feature.
-- Patch-friendly: translation patches often rewrite import tables, function prologues or COM vtables. Every fast path detects such rewrites and falls back to the general path, so the patch still takes effect.
-- Text encoding is detected per game (Japanese / Simplified Chinese), with Traditional Chinese (Big5) selectable. Supports bundled video playback, registry import, and disc images (up to four mounted ISO, UDF, BIN/CUE, CCD, MDS/MDF or NRG images, with disc install and in-game swapping).
-
-**Player**
-- Library with folder scanning, disc installation, metadata and covers from [VNDB](https://vndb.org/), [NextMoe](https://developer.nextmoe.dev/docs) or [Bangumi](https://bgm.tv/), and play statistics.
-- Automatic save and registry tracking, multiple save sets and backups, and end-to-end encrypted sync over LAN or cloud (S3 / WebDAV).
-- Live subtitles read dialogue from the running game with adapted LunaHook engine readers, H-Codes or GDI text. Optional translation uses your own OpenAI, Gemini, Claude or compatible service, with glossaries and character names per game.
-- Tap a word in the original subtitles to look it up offline in Yomitan dictionaries you import. On macOS and Android, add it to Anki with its line and a screenshot.
-- Built-in GPU upscaling filters (Anime4K, CuNNy, ArtCNN, k7_modernAnime), gamepad mapping, and mobile touch gestures with custom on-screen keys.
-
-<p>
-<a href="docs/images/launcher-desktop-light.webp"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/launcher-desktop-dark.webp">
-  <img src="docs/images/launcher-desktop-light.webp" width="230" height="144" alt="The launcher on desktop: library grid with sample entries and detail panel">
-</picture></a>
-<a href="docs/images/launcher-saves-light.webp"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/launcher-saves-dark.webp">
-  <img src="docs/images/launcher-saves-light.webp" width="230" height="144" alt="Save sets, pinned backups, and cross-device sync">
-</picture></a>
-<a href="docs/images/launcher-stats-light.webp"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/launcher-stats-dark.webp">
-  <img src="docs/images/launcher-stats-light.webp" width="230" height="144" alt="Play statistics chart and per-game ranking">
-</picture></a>
-<a href="docs/images/launcher-phone-light.webp"><picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/launcher-phone-dark.webp">
-  <img src="docs/images/launcher-phone-light.webp" width="67" height="144" alt="The launcher on a phone: library grid with sample entries">
-</picture></a>
-</p>
-
-## Which games run
-
-Hitode does not target particular games or engines. It implements the system features 32-bit Windows visual novels commonly use: GDI, DirectDraw, Direct3D 7, 9, 10 and 11 (with DXGI), DirectSound, DirectMusic (MIDI), XAudio2, WASAPI, OpenAL, DirectInput, and video through DirectShow, Windows Media and VfW. A game built on these has a chance to run as it is, whether it uses a commercial engine, any version of one, or a brand's in-house engine.
-
-Not supported: 64-bit programs; programs that use Direct3D 12, Vulkan or OpenGL; programs that only run after bypassing a protector or DRM.
-
-Import your game and give it a try. Check [known issues](https://github.com/hitode-project/hitode/issues?q=label%3Acompatibility) before [reporting a problem](https://github.com/hitode-project/hitode/issues/new?template=game-issue.yml). Include the game title and what happened. Share games that run well in [Discussions](https://github.com/hitode-project/hitode/discussions).
-
-You can also submit reports anonymously or send feedback by email from the launcher.
-
-## Platforms
-
-| Platform | Status | Notes |
+| 对比维度 | 方案 A（`feat/evr` · `86e2c0657`） | 方案 B（`feat/evr-v2` · `4f0d93ee4`） |
 |---|---|---|
-| macOS (Apple silicon) | Supported | |
-| Android (ARMv8-A, 64-bit) | Supported | |
-| iOS / iPadOS | Supported | Targets iOS / iPadOS 16.2 and later on A12 or newer. Sideloading and JIT setup depend on the system version. See [the iOS guide](docs/ios.zh-CN.md) (Chinese) |
+| **切入层** | D3D9 渲染层（实现 `IDirect3DDevice9::CreateAdditionalSwapChain`） | DirectShow 媒体层 + Wine DLL 拦截（原生拦截 `evr.dll` / `CLSID_EnhancedVideoRenderer`） |
+| **实际播放链路** | 游戏 → Wine `evr.dll`（x86）→ D3D9 附加交换链 → Hitode D3D9 渲染呈递 | 游戏 → Hitode 原生 EVR（`adv-dx/dshow/evr.rs`）→ 宿主机 FFmpeg 解码 / `IMemInputPin` → 原生 NV21/NV12 视频层独立合成 |
+| **改动规模** | 16 个文件，+1304 / -239（集中在 `crates/adv-dx/src/d3d9/`、`docs/spec/graphics*.md`） | 10 个文件，+1721 / -18（集中在 `crates/adv-dx/src/dshow/`、`crates/adv-runtime/src/wine/video.rs`、`docs/spec/media.md`、`docs/spec/wine.md`） |
+| **对现有架构/规范的影响** | **放宽了 `GFX-SWAP-1`**（原规范明确只允许单隐式交换链），触及 D3D9 swapchain、presentation、recording、readback、resources 等核心路径 | **完全不碰 D3D9 与 `GFX-SWAP-1`**，严格复用 Hitode 现有的 `Role::VideoRenderer`、`MEDIA-VIDEO-4`（独立视频邮箱）和 `MEDIA-VIDEO-7`（Android NV21 / Apple NV12 零拷贝平面），仅新增 `MEDIA-VIDEO-16` 与更新 `WINE-MEDIA-8` |
+| **通用性（覆盖场景）** | **更高**：凡是依赖 Wine `evr.dll` 的各种冷门 EVR 用法（含自定义 `IMFVideoPresenter`、Renderless EVR、与立绘/特效混合），以及其他用到 D3D9 多交换链的程序/中间件，均可受益 | **中等（覆盖主流标准 EVR 播放）**：覆盖标准窗口/无窗口 EVR（`IMFGetService` → `IMFVideoDisplayControl` / `IMFVideoMixerControl[2]`、`IEVRFilterConfig[Ex]`、`IMFVideoRenderer`），但**不支持**自定义 `IMFVideoPresenter` / Renderless EVR，也不覆盖非 EVR 的 D3D9 多交换链调用 |
+| **移动端效率与功耗** | 经过 32 位 x86 Wine `evr.dll` + D3D9 纹理/交换链拷贝与绘制，额外 CPU/内存带宽开销较高 | 跳过 Wine `evr.dll` x86 渲染逻辑；宿主机解码直出 Android NV21 四缓冲零拷贝平面，独立于游戏 `Present` 合成，理论 CPU/带宽/功耗更优 |
+| **上游契合度** | 较低：修改了 `GFX-SWAP-1` 的基础假设，D3D9 核心路径回归面大，审阅成本高 | **高**：与仓库已有的 VMR-7（`vmr.rs`）和 `qasf.dll`/`quartz.dll` 原生拦截设计完全一致，改动高度隔离在 `dshow/evr.rs` |
+| **维护与边界风险** | 需维护 D3D9 多交换链在 Reset / Present / Readback / D3D8 / D3D9Ex 下的全部状态一致性 | 需逐步补齐不同游戏对 EVR 接口的细节预期（如本次发现的只调 `SetVideoWindow` 不调 `SetVideoPosition` 的默认客户区行为） |
 
-## Download
+---
 
-Builds for each platform are on [GitHub Releases](https://github.com/hitode-project/hitode/releases).
-<!-- 【待补】mainland China mirror -->
+### 二、关键实现细节说明
 
-## How it works
+#### 1. 方案 A（`feat/evr`）的关键细节
+- **改动位置**：[d3d9.rs](./crates/adv-dx/src/d3d9.rs)、[swapchain.rs](./crates/adv-dx/src/d3d9/swapchain.rs)、[presentation.rs](./crates/adv-dx/src/d3d9/presentation.rs)、[recording.rs](./crates/adv-dx/src/d3d9/recording.rs)、[readback.rs](./crates/adv-dx/src/d3d9/readback.rs)、[resources.rs](./crates/adv-dx/src/d3d9/resources.rs)。
+- **为什么之前会白屏**：Wine `evr.dll` 内部走 D3D9 Presenter，调用 `IDirect3DDevice9::CreateAdditionalSwapChain` 创建独立呈递链；原先 Hitode 依据 `GFX-SWAP-1` 直接返回 `D3DERR_NOTAVAILABLE`，导致视频无法呈递。
+- **能力边界**：保留了 D3D9Ex / D3D8 / Reset / 多交换链呈递与回读语义，但在游戏播放视频时仍走 Wine 的 `evr.dll` → D3D9 渲染路径。
 
-Hitode has two parts: a **runtime** that runs Windows programs, and a **player** that hosts it on each platform.
+#### 2. 方案 B（`feat/evr-v2`）的关键细节
+- **DLL 拦截机制**（[video.rs](./crates/adv-runtime/src/wine/video.rs)）：
+  - 与现有的 `quartz.dll` / `qasf.dll` 一致，把 prefix 中 Wine 原版 `evr.dll` 备份为 `wineevr.dll`，替换为合成 stub `evr.dll`（保留 Wine 11.0 全部 28 个导出、序号及 stdcall 参数个数）。
+  - 仅在 `DllGetClassObject` 命中 `CLSID_EnhancedVideoRenderer` 时交由 `adv_dx::dshow` 原生创建，其余导出和类仍透传给 `wineevr.dll`。
+- **接口隔离与行为细节**（[evr.rs](./crates/adv-dx/src/dshow/evr.rs)）：
+  - `IMFVideoDisplayControl` 与 `IMFVideoMixerControl[2]` 禁止在 Filter 上直接 `QueryInterface`，只能通过 `IMFGetService::GetService`（对应 `MR_VIDEO_RENDER_SERVICE` / `MR_VIDEO_MIXER_SERVICE`）获取，符合 Windows EVR 规范。
+  - **连接前配置保留**：EVR 自身保存窗口句柄、归一化源裁剪框、目标矩形、宽高比模式与边框色，在 setter、`JoinFilterGraph`、宿主机直连（`connect_hosts`）和客体解码连接（`connect_vmr_window`）时同步到图视频状态。
+  - **默认目标矩形**：若游戏只调用 `SetVideoWindow(hwnd)` 而未显式调用 `SetVideoPosition`，默认使用该窗口客户区（`GetClientRect(hwnd)`），并在窗口尺寸变化时随 `pump_video` 更新；显式 `SetVideoPosition` 始终优先。
+  - **已知明确不支持项**（按规范返回 `E_NOTIMPL` + 能力警告）：`SetFullscreen(TRUE)`、自定义 `IMFVideoRenderer::InitializeRenderer(mixer, presenter)`（非空参数）、以及 `FilterGraph` 上的 `IVideoWindow` / `IBasicVideo`（EVR 本身就不提供这两个接口，返回 `E_NOINTERFACE`）。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
-  <img src="docs/images/architecture-light.svg" width="760" alt="Architecture: the original game and Hitode share one process and run on several threads. Host-native code runs the experience (audio, video, graphics), the system (NT kernel, Wine server, drivers) and execution (x86 to ARM64 JIT, native bodies); Wine covers the long tail. Hitode runs on macOS, iOS and Android.">
-</picture>
-
-The approach follows console emulators: the game's own code runs unchanged, and Hitode provides the "hardware" it expects, namely a subset of Windows, graphics, audio and video devices, time and threads.
-
-Windows behavior comes from Wine, built together with the rest of Hitode; its modules run as guest code and cover the long tail. Everything the player feels is host code: audio mixing, MIDI, video decoding, DirectDraw and Direct3D (7, 9, 10 and 11), and the timing of all of them. The NT kernel, the Wine server and the drivers run in the same process, so the layers call each other directly. Where a Wine function's bytes are verified unchanged, a native body may run it as host code with the same result.
-
-The runtime also runs without the launcher. `adv-run` is its command-line entry point, for debugging and automated tests.
-
-[ARCHITECTURE.md](ARCHITECTURE.md) maps the code: which layers exist, how they connect and where to look for details. The rules every part must follow are in [docs/spec/](docs/spec/README.md), and switches and options are listed in [docs/configuration.md](docs/configuration.md).
-
-## How it compares
-
-| | Kirikiroid2, ONScripter and similar | Winlator, CrossOver and similar | Hitode |
-|---|---|---|---|
-| Games | Specific engines | Most Windows programs | 32-bit visual novel engines |
-| Platforms | Varies per port | Mostly one platform per project | macOS, iOS / iPadOS and Android on one core |
-| Needs a port | Often | No | No |
-| Original and translation patches | Depends on the port | Yes | Yes |
-| Setup | Easy | Versions and settings often tuned per game | Pick a folder |
-| Audio, video & power | Native in the port | Wine's general-purpose drivers, full-frame rendering | Native on the host, damage-based drawing & upscaling |
-| Cross-device saves | Manual | Manual | Built-in LAN & encrypted cloud sync |
-
-Hitode sits between the two: it loads the original program and patches as they are, takes the long tail of Windows behavior from Wine, and runs audio, video and graphics, the parts players feel directly, natively on the host. Every part is built and released together, so a compatibility problem is fixed once, in code, for every game and platform, without per-game settings.
-
-## Building
-
-You need stable Rust and Python 3; the launcher also needs Node.js and pnpm, and video playback needs FFmpeg 8.
-
-```sh
-cargo build --release -p adv-run
-./target/release/adv-run --help
-```
-
-The launcher, builds with media, the player on each platform and macOS packaging are covered in [docs/building.md](docs/building.md). Neither the repository nor any build contains game files.
-
-## Contributing
-
-Feedback and contributions are welcome:
-
-- **Game problems**: use the "game issue" template, naming the game and what happens; the report the launcher saves helps. Search for the game first, and reply there if it is already reported.
-- **Player (launcher UI, new features)**: UI improvements, controls, metadata and quality-of-life features are the most approachable place to start. Issues and pull requests are welcome.
-- **Runtime: engine and game support**: changes go into the shared Windows behavior, never workarounds for a single game. Each behavior implemented helps every game that uses it, so supporting the next game keeps getting cheaper.
-- **Runtime: performance**: optimizations of the CPU, devices and presentation are welcome.
-- **Changes across layers or to a contract** (contracts are in [docs/spec/](docs/spec/README.md)): please open an issue to discuss first.
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before you start. Do not commit files, screenshots or traces of commercial games.
-
-## Acknowledgements
-
-Hitode would not exist without these projects.
-
-**Runtime**
-
-- [Wine](https://www.winehq.org/): Windows behavior comes from its modules, which run as guest code, and its server runs inside Hitode. Its source and tests have long been our main reference for how Windows behaves.
-- [FreeType](https://freetype.org/): rasterizes the games' text.
-- [iced-x86](https://github.com/icedland/iced): the x86 decoder under our CPU.
-- [Unicorn](https://www.unicorn-engine.org/) and [QEMU](https://www.qemu.org/): the reference CPUs our tests compare against.
-- [SingleStepTests/80386](https://github.com/SingleStepTests/80386): per-instruction test vectors.
-- [Berkeley SoftFloat](http://www.jhauser.us/arithmetic/SoftFloat.html): the basis of our x87 floating point.
-- Microsoft's [Win32Metadata](https://github.com/microsoft/win32metadata) provides the API signatures; the hook tests use [Detours](https://github.com/microsoft/Detours) and [MinHook](https://github.com/TsudaKageyu/minhook).
-
-**Player**
-
-- [StikDebug](https://github.com/StikDebug/StikDebug) and [idevice](https://github.com/jkcoxson/idevice): JIT on iPhone and iPad without a computer.
-- [Moonlight](https://moonlight-stream.org/): the timing of our touch gestures follows its implementation.
-- [Magpie](https://github.com/Blinue/Magpie): our upscaling shaders are ported from it; the originals are [Anime4K](https://github.com/bloc97/Anime4K), [CuNNy](https://github.com/funnyplanter/CuNNy), [ArtCNN](https://github.com/Artoriuz/ArtCNN) and k7_modernAnime from [mpv_PlayKit](https://github.com/hooke007/mpv_PlayKit).
-- [OxiSynth](https://github.com/PolyMeilex/OxiSynth) and the FluidR3 Mono SoundFont: MIDI music synthesis.
-- [OpenAL Soft](https://openal-soft.org/): OpenAL audio support in the bundled Wine runtime.
-- [FFmpeg](https://ffmpeg.org/) and Xiph's [libtheora](https://www.theora.org/): playback of the games' own videos.
-
-We also use [Symphonia](https://github.com/pdeljanov/Symphonia), [cpal](https://github.com/RustAudio/cpal), [encoding_rs](https://github.com/hsivonen/encoding_rs), [corosensei](https://github.com/Amanieu/corosensei), [Tauri](https://tauri.app/) and [Svelte](https://svelte.dev/).
-
-The name comes from the wooden starfish (*hitode*) that Fuko Ibuki carves one by one and gives to everyone in *CLANNAD*. We want to hand these old games, one by one, to more people too.
-
-## Disclaimer
-
-Hitode is an independent project. It is not affiliated with, endorsed by or sponsored by the developers or rights holders of any game engine or game, or any other trademark or copyright owner mentioned here. All trademarks belong to their respective owners.
-
-Hitode contains no game data. Please use copies of games you obtained legally.
-
-## License
-
-Copyright © 2026 [ttyymm233](https://github.com/ttyymm233) and the Hitode contributors.
-
-Hitode is released under the [GNU General Public License, version 3 or any later version](COPYING). Anyone may use, modify and redistribute it, including for a fee, but distributing binaries requires providing the complete corresponding source under the same license.
-
-`crates/adv-unicorn` links Unicorn, which is GPLv2-only and incompatible with GPLv3. It is used only as a test dependency, binaries linking it are not distributed, and `tools/layering/check_layers.py` keeps it out of release builds.
-
-Third-party parts keep their own licenses:
-
-- [LunaHook32.dll](docs/building.md#text-reader-dll) is Hitode's adaptation of LunaHook from [LunaTranslator](https://github.com/HIllya51/LunaTranslator) by HIllya51 and contributors under [GPLv3](https://github.com/HIllya51/LunaTranslator/blob/1cafa7beee2548a8ad82ff26151bab092378fc88/LICENSE). Builds with the reader include its license and attribution under `share/hitode/licenses/LunaHook/`.
-- `crates/adv-cpu-core/softfloat`: Berkeley SoftFloat 3e, BSD-3-Clause.
-- `vendor/cpal` (Apache-2.0), `vendor/naga` (Apache-2.0 OR MIT) and `vendor/symphonia-codec-adpcm` (MPL-2.0): patched upstream code.
-- `vendor/libtheora`: the decoder of Xiph libtheora 1.2.0, BSD-3-Clause, with local changes; see its `NOTICE`.
-- `vendor/wine`: the server of Wine 11.0 and the headers it includes, the `l_intl.nls` table the server loads at startup, and the `ntsyscalls.h` system call table, LGPL-2.1-or-later, unmodified; see its `NOTICE`.
-- `crates/adv-unix/freetype`: the FreeType ftgrays rasterizer, used under the FreeType License (FTL); see its `LICENSE.TXT`.
-- `vendor/fluidr3mono`: the FluidR3 Mono GM SoundFont, MIT; see its `LICENSE`.
-- `vendor/opencc`: OpenCC character dictionaries, Apache-2.0; see its `NOTICE`.
-- `vendor/upscaling`: upscaling shader sources, under GPL-3.0 and each original's license (MIT for Anime4K); see its `NOTICE`.
-
-The Wine modules in release packages are an i386 build of Wine 11.0, LGPL-2.1-or-later; the build scripts are in `tools/wine/`.
+#### 3. 实机观察到的两个常见误解澄清
+- **为什么两个方案在 HUD 上看到的 `fps / ms / p99` 几乎一样？**
+  - [RunnerActivity.java](./tools/android/screen-runner/RunnerActivity.java#L36-L37) 的 HUD 统计的是**相邻两次 Present 之间的挂钟时间间隔**，而不是单帧渲染耗时。
+  - 30 fps 视频按媒体时钟每 ~33.3 ms 呈递一帧；只要设备性能足够、不掉帧，两种方案都会稳定在 `~30 fps / ~33 ms / ~33–35 ms p99`。性能差异主要体现在后台 CPU 占用、内存复制量与长期播放的发热/续航上，需通过电量/温度/CPU 采样或低端设备对比才能看出。
+- **为什么不能把两个方案同时合并？**
+  - 实际上两者**代码上完全不冲突**（一个改 `d3d9/`，一个改 `dshow/` + `wine/video.rs`）：
+    - 如果同时启用，标准 EVR 会优先被方案 B 拦截走原生 NV21 管线，不会触发 `CreateAdditionalSwapChain`；
+    - 遇到非 EVR 但需要 D3D9 附加交换链的场景，则会由方案 A 兜底。
+  - 但在做分支选择时，建议分开评估：
+    - **追求上游 & 架构纯净**：选 **方案 B（`feat/evr-v2`）**。
+    - **追求分支最大化兼容未知游戏（含冷门自定义 EVR/D3D9 多交换链）**：选 **方案 A（`feat/evr`）**（或同时保留两者）。

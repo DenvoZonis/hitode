@@ -2,16 +2,28 @@
 //! that produce the interactive frame: the guest execution owner, the GPU owner
 //! and guest computation workers, as `adv_sync::interactive` registers them.
 //!
-//! Reports each completed frame's real non-idle owner work duration once at the
-//! `Sys::complete_frame` boundary against a 60 Hz interactive target, without
-//! pinning cores or using real-time scheduling (AND-APP-8).
+//! Normal completed frames report their real non-idle owner work duration once
+//! at the `Sys::complete_frame` boundary against a 60 Hz interactive target,
+//! without pinning cores or using real-time scheduling (AND-APP-8).
 //!
-//! Expected workload changes (user input after idle, or a transition frame
-//! emerging from low-FPS idle with a sharp work increase) use only public
-//! Android 16 (API 36) CPU workload hints (`APerformanceHint_notifyWorkloadReset`,
+//! Expected workload changes (user input after idle, discrete actions at
+//! `InputSequencer` dispatch time, and transition frames emerging from low-FPS
+//! idle with a sharp work increase) use only public Android 16 (API 36) CPU
+//! workload hints (`APerformanceHint_notifyWorkloadReset`,
 //! `APerformanceHint_notifyWorkloadIncrease`, and
 //! `APerformanceHint_notifyWorkloadSpike`) instead of fabricating inflated work
-//! durations.
+//! durations. Discrete actions (`InputKind::Action`) are separated from
+//! continuous pointer motion (`InputKind::Move`) so cursor moves never steal
+//! action cooldowns.
+//!
+//! When an unfinished frame's real active CPU work exceeds `STALL_HINT_NS`
+//! (25 ms, 2x the target budget), `on_step` emits `reset_cpu` and
+//! `increase_cpu` on the first crossing and reports the real elapsed active CPU
+//! work (`clamp_work_ns(active_ns)`) every `STALL_REPORT_INTERVAL` (30 ms).
+//! This keeps ADPF PID controllers advancing on API 33-35 and Power HAL v2-v5
+//! devices (including MediaTek Power HAL v4, which clamps `uclamp.max` low on
+//! light frames and only lifts it on `reportActualWorkDuration[2]`) instead of
+//! leaving the execution thread throttled until the stalled frame finishes.
 
 #[cfg(any(target_os = "android", test))]
 mod policy {
@@ -31,8 +43,27 @@ mod policy {
     const MAX_REPORT_NS: i64 = 250_000_000;
     /// Wall-clock gap beyond which the guest is treated as low-FPS idle.
     const IDLE_GAP: Duration = Duration::from_millis(40);
-    /// Minimum spacing between proactive CPU spike notifications on input.
+    /// Minimum spacing between proactive CPU spike notifications on discrete input.
     const INPUT_SPIKE_COOLDOWN: Duration = Duration::from_millis(80);
+    /// Minimum spacing between idle-wake hints on continuous pointer motion.
+    const MOVE_HINT_COOLDOWN: Duration = Duration::from_millis(250);
+    /// Active CPU work threshold within an unfinished frame that triggers
+    /// mid-frame workload hints and progressive real-duration reports (2x the
+    /// 12.5 ms target budget).
+    pub(crate) const STALL_HINT_NS: u64 = (TARGET_WORK_NS as u64) * 2;
+    /// Minimum spacing between progressive real-duration reports during a
+    /// stalled frame (above `HintSessionPreferredRate` and `SLICE`).
+    const STALL_REPORT_INTERVAL: Duration = Duration::from_millis(30);
+
+    /// Input classification separating discrete user actions from continuous
+    /// pointer motion so hover moves never steal action cooldowns.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum InputKind {
+        /// Discrete interactive input (mouse press/release, key press/release, wheel).
+        Action,
+        /// Continuous pointer motion (`WM_MOUSEMOVE`).
+        Move,
+    }
 
     /// Action decided by [`HintPolicy`] for one input event or completed frame.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,6 +84,9 @@ mod policy {
         last_frame_at: Option<Instant>,
         last_active_ns: Option<i64>,
         last_spike_at: Option<Instant>,
+        last_move_hint_at: Option<Instant>,
+        in_frame_stall_hinted: bool,
+        last_stall_report_at: Option<Instant>,
         paused: bool,
         skip_next_frame: bool,
     }
@@ -63,6 +97,9 @@ mod policy {
                 last_frame_at: None,
                 last_active_ns: None,
                 last_spike_at: None,
+                last_move_hint_at: None,
+                in_frame_stall_hinted: false,
+                last_stall_report_at: None,
                 paused: false,
                 skip_next_frame: false,
             }
@@ -76,6 +113,8 @@ mod policy {
             // Drop the first frame after returning from a host pause so pause
             // wall time is never reported as active frame work.
             self.skip_next_frame = true;
+            self.in_frame_stall_hinted = false;
+            self.last_stall_report_at = None;
             if paused {
                 self.last_frame_at = None;
                 self.last_active_ns = None;
@@ -83,27 +122,86 @@ mod policy {
             true
         }
 
-        /// User input arriving while active: emit only public CPU workload
-        /// transition hints (never fabricate a work duration).
-        pub(crate) fn on_input(&mut self, now: Instant) -> HintAction {
+        /// User input dispatched to the guest while active: emit only public
+        /// CPU workload transition hints (never fabricate a work duration).
+        /// Continuous pointer motion only hints when waking from idle and uses
+        /// its own cooldown so it never consumes discrete action cooldowns.
+        pub(crate) fn on_input(&mut self, now: Instant, kind: InputKind) -> HintAction {
             if self.paused {
-                return HintAction::default();
-            }
-            let cooled = self
-                .last_spike_at
-                .is_none_or(|at| now.saturating_duration_since(at) >= INPUT_SPIKE_COOLDOWN);
-            if !cooled {
                 return HintAction::default();
             }
             let from_idle = self
                 .last_frame_at
                 .is_none_or(|at| now.saturating_duration_since(at) >= IDLE_GAP);
-            self.last_spike_at = Some(now);
-            HintAction {
-                report_work_ns: None,
-                reset_cpu: from_idle,
-                increase_cpu: from_idle,
-                spike_cpu: true,
+            match kind {
+                InputKind::Move => {
+                    if !from_idle {
+                        return HintAction::default();
+                    }
+                    let cooled = self
+                        .last_move_hint_at
+                        .is_none_or(|at| now.saturating_duration_since(at) >= MOVE_HINT_COOLDOWN);
+                    if !cooled {
+                        return HintAction::default();
+                    }
+                    self.last_move_hint_at = Some(now);
+                    HintAction {
+                        report_work_ns: None,
+                        reset_cpu: true,
+                        increase_cpu: true,
+                        spike_cpu: true,
+                    }
+                }
+                InputKind::Action => {
+                    let cooled = self
+                        .last_spike_at
+                        .is_none_or(|at| now.saturating_duration_since(at) >= INPUT_SPIKE_COOLDOWN);
+                    if !cooled {
+                        return HintAction::default();
+                    }
+                    self.last_spike_at = Some(now);
+                    HintAction {
+                        report_work_ns: None,
+                        reset_cpu: from_idle,
+                        increase_cpu: from_idle,
+                        spike_cpu: true,
+                    }
+                }
+            }
+        }
+
+        /// Observe accumulated active work during an unfinished frame. When a
+        /// single frame runs past `STALL_HINT_NS`, resets stale low-load PID
+        /// history with an increase hint on the first crossing and reports the
+        /// real elapsed active CPU work every `STALL_REPORT_INTERVAL` (never a
+        /// fabricated duration).
+        pub(crate) fn on_step(&mut self, now: Instant, active_ns: u64) -> HintAction {
+            if self.paused || self.skip_next_frame || active_ns < STALL_HINT_NS {
+                return HintAction::default();
+            }
+            let elapsed_ns = clamp_work_ns(active_ns);
+            if !self.in_frame_stall_hinted {
+                self.in_frame_stall_hinted = true;
+                self.last_stall_report_at = Some(now);
+                HintAction {
+                    report_work_ns: Some(elapsed_ns),
+                    reset_cpu: true,
+                    increase_cpu: true,
+                    spike_cpu: false,
+                }
+            } else if self
+                .last_stall_report_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= STALL_REPORT_INTERVAL)
+            {
+                self.last_stall_report_at = Some(now);
+                HintAction {
+                    report_work_ns: Some(elapsed_ns),
+                    reset_cpu: false,
+                    increase_cpu: false,
+                    spike_cpu: false,
+                }
+            } else {
+                HintAction::default()
             }
         }
 
@@ -113,6 +211,8 @@ mod policy {
             if self.paused {
                 return HintAction::default();
             }
+            let already_hinted = std::mem::replace(&mut self.in_frame_stall_hinted, false);
+            self.last_stall_report_at = None;
             self.last_frame_at = Some(now);
             if self.skip_next_frame || work.interval_ns == 0 {
                 self.skip_next_frame = false;
@@ -129,7 +229,7 @@ mod policy {
             let stepped_up = actual_ns >= TARGET_WORK_NS
                 || (actual_ns >= TRANSITION_WORK_NS
                     && prev_active_ns.is_some_and(|prev| actual_ns >= prev.saturating_mul(2)));
-            let transition = from_idle && stepped_up;
+            let transition = from_idle && stepped_up && !already_hinted;
             HintAction {
                 report_work_ns: Some(actual_ns),
                 reset_cpu: transition,
@@ -146,6 +246,9 @@ mod policy {
 
 #[cfg(any(target_os = "android", test))]
 use policy::HintPolicy;
+
+#[cfg(target_os = "android")]
+pub(crate) use policy::{InputKind, STALL_HINT_NS};
 
 #[cfg(target_os = "android")]
 mod android {
@@ -447,10 +550,19 @@ mod android {
             }
         }
 
-        pub(crate) fn on_input(&self, now: Instant) {
+        pub(crate) fn on_input(&self, now: Instant, kind: InputKind) {
             let mut guard = self.inner.lock().unwrap();
-            let action = guard.policy.on_input(now);
+            let action = guard.policy.on_input(now, kind);
             guard.apply(action, c"hitode-input");
+        }
+
+        pub(crate) fn on_step(&self, now: Instant, active_ns: u64) {
+            if active_ns < STALL_HINT_NS {
+                return;
+            }
+            let mut guard = self.inner.lock().unwrap();
+            let action = guard.policy.on_step(now, active_ns);
+            guard.apply(action, c"hitode-stall");
         }
 
         pub(crate) fn on_frame(&self, now: Instant, work: FrameWork) {
@@ -466,7 +578,7 @@ pub(crate) use android::PerformanceHint;
 
 #[cfg(test)]
 mod tests {
-    use super::policy::{HintAction, TARGET_WORK_NS};
+    use super::policy::{HintAction, InputKind, STALL_HINT_NS, TARGET_WORK_NS};
     use super::*;
     use adv_machine::FrameWork;
     use std::time::{Duration, Instant};
@@ -527,7 +639,7 @@ mod tests {
         let t0 = Instant::now();
         // Input before any frame: reset + increase + spike, no fabricated duration.
         assert_eq!(
-            policy.on_input(t0),
+            policy.on_input(t0, InputKind::Action),
             HintAction {
                 report_work_ns: None,
                 reset_cpu: true,
@@ -537,7 +649,7 @@ mod tests {
         );
         // Cooldown prevents spamming during key repeat / drag.
         assert_eq!(
-            policy.on_input(t0 + Duration::from_millis(20)),
+            policy.on_input(t0 + Duration::from_millis(20), InputKind::Action),
             HintAction::default()
         );
         // Active steady 60 Hz frame, then input after cooldown: spike only.
@@ -550,12 +662,161 @@ mod tests {
             },
         );
         assert_eq!(
-            policy.on_input(t1 + Duration::from_millis(10)),
+            policy.on_input(t1 + Duration::from_millis(10), InputKind::Action),
             HintAction {
                 report_work_ns: None,
                 reset_cpu: false,
                 increase_cpu: false,
                 spike_cpu: true,
+            }
+        );
+    }
+
+    #[test]
+    fn pointer_moves_never_consume_discrete_action_cooldown() {
+        let mut policy = HintPolicy::new();
+        let t0 = Instant::now();
+        // From idle, pointer move hints once with its own cooldown and still
+        // allows an immediate discrete click/press to fire.
+        assert_eq!(
+            policy.on_input(t0, InputKind::Move),
+            HintAction {
+                report_work_ns: None,
+                reset_cpu: true,
+                increase_cpu: true,
+                spike_cpu: true,
+            }
+        );
+        assert_eq!(
+            policy.on_input(t0 + Duration::from_millis(50), InputKind::Move),
+            HintAction::default()
+        );
+        assert_eq!(
+            policy.on_input(t0 + Duration::from_millis(50), InputKind::Action),
+            HintAction {
+                report_work_ns: None,
+                reset_cpu: true,
+                increase_cpu: true,
+                spike_cpu: true,
+            }
+        );
+        // Steady 60 Hz pointer moves emit nothing and do not block clicks.
+        let t1 = t0 + Duration::from_millis(150);
+        let _ = policy.on_frame(
+            t1,
+            FrameWork {
+                active_ns: 5_000_000,
+                interval_ns: 16_666_667,
+            },
+        );
+        assert_eq!(
+            policy.on_input(t1 + Duration::from_millis(5), InputKind::Move),
+            HintAction::default()
+        );
+        assert_eq!(
+            policy.on_input(t1 + Duration::from_millis(10), InputKind::Action),
+            HintAction {
+                report_work_ns: None,
+                reset_cpu: false,
+                increase_cpu: false,
+                spike_cpu: true,
+            }
+        );
+    }
+
+    #[test]
+    fn mid_frame_stall_reports_real_elapsed_work_and_suppresses_redundant_frame_reset() {
+        let mut policy = HintPolicy::new();
+        let t0 = Instant::now();
+        let _ = policy.on_frame(
+            t0,
+            FrameWork {
+                active_ns: 0,
+                interval_ns: 0,
+            },
+        );
+        // Below threshold: no mid-frame hint or report.
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_millis(20), STALL_HINT_NS - 1),
+            HintAction::default()
+        );
+        // First crossing: reset + increase + real elapsed work.
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_millis(30), STALL_HINT_NS),
+            HintAction {
+                report_work_ns: Some(STALL_HINT_NS as i64),
+                reset_cpu: true,
+                increase_cpu: true,
+                spike_cpu: false,
+            }
+        );
+        // Throttled inside the report interval.
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_millis(50), 50_000_000),
+            HintAction::default()
+        );
+        // After the report interval: progressive real elapsed work only.
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_millis(65), 65_000_000),
+            HintAction {
+                report_work_ns: Some(65_000_000),
+                reset_cpu: false,
+                increase_cpu: false,
+                spike_cpu: false,
+            }
+        );
+        // Long stall: elapsed work is clamped to MAX_REPORT_NS.
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_millis(400), 400_000_000),
+            HintAction {
+                report_work_ns: Some(250_000_000),
+                reset_cpu: false,
+                increase_cpu: false,
+                spike_cpu: false,
+            }
+        );
+        // Completing the stalled frame reports real work honestly without a
+        // redundant reset + increase.
+        assert_eq!(
+            policy.on_frame(
+                t0 + Duration::from_millis(450),
+                FrameWork {
+                    active_ns: 450_000_000,
+                    interval_ns: 450_000_000,
+                },
+            ),
+            HintAction {
+                report_work_ns: Some(250_000_000),
+                reset_cpu: false,
+                increase_cpu: false,
+                spike_cpu: false,
+            }
+        );
+        // Pausing suppresses mid-frame reports, including the first post-resume frame.
+        assert!(policy.set_paused(true));
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_secs(2), STALL_HINT_NS * 10),
+            HintAction::default()
+        );
+        assert!(policy.set_paused(false));
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_secs(2), STALL_HINT_NS * 10),
+            HintAction::default()
+        );
+        let _ = policy.on_frame(
+            t0 + Duration::from_secs(2),
+            FrameWork {
+                active_ns: 2_000_000_000,
+                interval_ns: 2_000_000_000,
+            },
+        );
+        assert_eq!(
+            policy.on_step(t0 + Duration::from_millis(2040), STALL_HINT_NS * 2),
+            HintAction {
+                report_work_ns: Some((STALL_HINT_NS * 2) as i64),
+                reset_cpu: true,
+                increase_cpu: true,
+                spike_cpu: false,
             }
         );
     }
@@ -616,7 +877,7 @@ mod tests {
         // pause time is never reported as active CPU work.
         assert!(policy.set_paused(true));
         assert_eq!(
-            policy.on_input(t0 + Duration::from_secs(2)),
+            policy.on_input(t0 + Duration::from_secs(2), InputKind::Action),
             HintAction::default()
         );
         assert!(policy.set_paused(false));

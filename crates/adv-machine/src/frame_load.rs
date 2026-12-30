@@ -71,6 +71,14 @@ impl FrameLoad {
         self.saved_ns = self.saved_ns.saturating_add(nanos(helpers));
     }
 
+    /// Non-idle owner wall time spent so far on the current unfinished frame.
+    /// Returns 0 before the first completed frame.
+    pub(crate) fn current_active_ns(&self, now: Instant) -> u64 {
+        self.last.map_or(0, |last| {
+            nanos(now.saturating_duration_since(last)).saturating_sub(self.idle_ns)
+        })
+    }
+
     fn work(&self, now: Instant) -> u64 {
         self.last.map_or(0, |last| {
             nanos(now - last)
@@ -210,5 +218,18 @@ mod tests {
         now += 33 * MS;
         load.frame(now);
         assert_eq!(load.period_ns, DEFAULT_PERIOD_NS);
+    }
+
+    // spec: PROC-MACH-1
+    #[test]
+    fn current_active_ns_excludes_idle_and_resets_after_frame() {
+        let mut load = FrameLoad::default();
+        let start = Instant::now();
+        assert_eq!(load.current_active_ns(start), 0);
+        load.frame(start);
+        load.idle(10 * MS, true);
+        assert_eq!(load.current_active_ns(start + 16 * MS), 6_000_000);
+        load.frame(start + 16 * MS);
+        assert_eq!(load.current_active_ns(start + 16 * MS), 0);
     }
 }

@@ -392,6 +392,11 @@ impl Sys {
         self.frame_observer = observer;
     }
 
+    /// Non-idle owner wall time accumulated on the current unfinished frame.
+    pub fn current_frame_active_ns(&self, now: std::time::Instant) -> u64 {
+        self.load.current_active_ns(now)
+    }
+
     fn publish_offer_policy(&mut self, computation: bool) {
         // These settings can be changed by the caller or a host handler.
         let policy = (

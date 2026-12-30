@@ -103,6 +103,15 @@ struct GuestProgress {
     idle_waits: u64,
 }
 
+#[cfg(target_os = "android")]
+fn input_kind(message: u32) -> super::performance_hint::InputKind {
+    if InputSequencer::is_mouse_move(message) {
+        super::performance_hint::InputKind::Move
+    } else {
+        super::performance_hint::InputKind::Action
+    }
+}
+
 /// Execution-side FIFO sequencer that prevents same-batch `WM_MOUSEMOVE` +
 /// `WM_LBUTTONDOWN` (or `Press` + `Release`) coalescing inside Wine's
 /// `ProcessEvents` while keeping trackpad, desktop, same-spot double-taps, and
@@ -1333,6 +1342,8 @@ fn drive(
                     idle_waits: session.control_metrics().idle_waits,
                 },
                 |input| {
+                    #[cfg(target_os = "android")]
+                    perf_hint.on_input(Instant::now(), input_kind(input.message));
                     if matches!(input.message, 0x201..=0x208) {
                         frontend::update_keys(keys, input.message, input.wparam, input.lparam);
                     }
@@ -1369,8 +1380,6 @@ fn drive(
                             &mut recorder,
                             format_args!("input {message:#x} {wparam:#x} {lparam:#x}"),
                         );
-                        #[cfg(target_os = "android")]
-                        perf_hint.on_input(Instant::now());
                         sequencer.push(
                             SequencedInput {
                                 target: PointerTarget::Frame,
@@ -1380,6 +1389,8 @@ fn drive(
                             },
                             Instant::now(),
                             |input| {
+                                #[cfg(target_os = "android")]
+                                perf_hint.on_input(Instant::now(), input_kind(input.message));
                                 if matches!(input.message, 0x201..=0x208) {
                                     frontend::update_keys(
                                         keys,
@@ -1409,8 +1420,6 @@ fn drive(
                                 "window-input {window:#x} {message:#x} {wparam:#x} {lparam:#x}"
                             ),
                         );
-                        #[cfg(target_os = "android")]
-                        perf_hint.on_input(Instant::now());
                         sequencer.push(
                             SequencedInput {
                                 target: PointerTarget::Window(window),
@@ -1420,6 +1429,8 @@ fn drive(
                             },
                             Instant::now(),
                             |input| {
+                                #[cfg(target_os = "android")]
+                                perf_hint.on_input(Instant::now(), input_kind(input.message));
                                 if matches!(input.message, 0x201..=0x208) {
                                     frontend::update_keys(
                                         keys,
@@ -1721,6 +1732,12 @@ fn drive(
                     break;
                 }
                 Stop::Failed(error) => return Err(error),
+            }
+            #[cfg(target_os = "android")]
+            {
+                let step_now = Instant::now();
+                let in_frame_active_ns = session.machine.sys.current_frame_active_ns(step_now);
+                perf_hint.on_step(step_now, in_frame_active_ns);
             }
             subtitles.update(&mut session, serial, keys);
             if text_log.is_some() {

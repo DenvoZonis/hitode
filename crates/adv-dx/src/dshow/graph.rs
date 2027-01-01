@@ -30,6 +30,7 @@ pub(crate) const EC_USERABORT: u32 = 2;
 const EC_ERRORABORT: u32 = 3;
 const EC_REPAINT: u32 = 5;
 pub(super) const EC_CLOCK_CHANGED: u32 = 13;
+const EC_PAUSED: u32 = 14;
 const E_ABORT: u32 = 0x8000_4004;
 const E_FAIL: u32 = 0x8000_4005;
 const TIME_FORMAT_MEDIA_TIME: Iid = guid(
@@ -1228,8 +1229,22 @@ fn transition_nodes(
 }
 
 pub(crate) fn pause(env: &mut Env<'_>, graph: u32, then: Then) -> Outcome {
+    let previous = g(env, graph).state;
     let request = Transition::begin(env, graph);
-    pause_for(env, request, then)
+    pause_for(
+        env,
+        request,
+        Box::new(move |env, results| {
+            if previous != PAUSED
+                && request.current(env)
+                && state::combined(&results) == S_OK
+            {
+                notify(env, graph, EC_PAUSED, S_OK, 0);
+                return flush_posts(env, Box::new(move |env, _| then(env, results)));
+            }
+            then(env, results)
+        }),
+    )
 }
 
 fn pause_for(env: &mut Env<'_>, request: Transition, then: Then) -> Outcome {
@@ -1336,6 +1351,7 @@ pub(crate) fn run(env: &mut Env<'_>, graph: u32, then: Then) -> Outcome {
                 }
                 let hr = state::combined(&paused);
                 if hr == S_OK {
+                    notify(env, graph, EC_PAUSED, S_OK, 0);
                     return ran(env, request, None, then);
                 }
                 if hr & 0x8000_0000 != 0 {
@@ -1349,6 +1365,7 @@ pub(crate) fn run(env: &mut Env<'_>, graph: u32, then: Then) -> Outcome {
                             return then(env, vec![S_FALSE]);
                         }
                         if !cued {
+                            notify(env, graph, EC_PAUSED, S_OK, 0);
                             return ran(env, request, None, then);
                         }
                         let graph_state = g(env, graph);
@@ -1404,6 +1421,7 @@ pub(crate) fn async_run(env: &mut Env<'_>, graph: u32, generation: u64) -> Outco
                 return Outcome::Return(0);
             }
             if hr == S_OK {
+                notify(env, graph, EC_PAUSED, S_OK, 0);
                 ran(
                     env,
                     request,
